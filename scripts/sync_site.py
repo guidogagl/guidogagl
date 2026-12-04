@@ -57,7 +57,14 @@ def papers():
 
 
 def bio():
-    return " ".join((SITE / "_includes/bio.md").read_text(encoding="utf-8").split())
+    """The short bio, from the website (cached in data/ for runs where the site lacks it)."""
+    cache = Path(__file__).resolve().parents[1] / "data/bio.md"
+    src = SITE / "_includes/bio.md"
+    if src.exists():
+        text = " ".join(src.read_text(encoding="utf-8").split())
+        cache.write_text(text + "\n", encoding="utf-8")
+        return text
+    return cache.read_text(encoding="utf-8").strip()
 
 
 def news(n=None):
