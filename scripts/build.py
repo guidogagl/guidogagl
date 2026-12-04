@@ -149,11 +149,27 @@ TITLE = (f"Guido Gagliardi. {ROLE}, {PLACE}. {TAGLINE} Animation: ProtoSleepNet 
          "synthetic EEG epochs (Wake, N2, N3, REM) with the prototype and AASM rule behind each stage.")
 
 
-def identity(x, y, size=46, width=420):
-    out = [f'<text x="{x}" y="{y}" font-size="{size}" class="ink"><tspan font-weight="700">Guido</tspan>'
-           f'<tspan font-weight="300"> Gagliardi</tspan></text>',
-           kit.text(x + 1, y + 38, ROLE, 18, "ink", 500), kit.text(x + 1, y + 63, PLACE, 17, "soft"),
-           kit.text(x + 1, y + 98, TAGLINE, 15, "accent", 500)]
+def portrait(cx, cy, r):
+    """Round photo with an accent ring (website hero only: GitHub already shows the avatar)."""
+    return (f'<clipPath id="ph"><circle cx="{cx}" cy="{cy}" r="{r}"/></clipPath>'
+            f'<circle cx="{cx}" cy="{cy}" r="{r + 9}" fill="{P["accent"]}" fill-opacity="0.12"/>'
+            f'<circle cx="{cx}" cy="{cy}" r="{r + 4}" fill="none" stroke="{P["accent"]}" stroke-width="2"/>'
+            f'<image x="{cx - r}" y="{cy - r}" width="{2 * r}" height="{2 * r}" href="{_img64(ROOT / "assets/photo.jpg")}" '
+            f'clip-path="url(#ph)"/>')
+
+
+def identity(x, y, size=46, width=420, photo=False):
+    if photo:  # photo left, name block beside it, the rest below
+        out = [portrait(x + 52, y - 4, 52),
+               f'<text x="{x + 128}" y="{y - 6}" font-size="34" class="ink"><tspan font-weight="700">Guido</tspan>'
+               f'<tspan font-weight="300"> Gagliardi</tspan></text>',
+               kit.text(x + 129, y + 22, ROLE, 16, "ink", 500), kit.text(x + 129, y + 44, PLACE, 15, "soft"),
+               kit.text(x + 1, y + 98, TAGLINE, 15, "accent", 500)]
+    else:
+        out = [f'<text x="{x}" y="{y}" font-size="{size}" class="ink"><tspan font-weight="700">Guido</tspan>'
+               f'<tspan font-weight="300"> Gagliardi</tspan></text>',
+               kit.text(x + 1, y + 38, ROLE, 18, "ink", 500), kit.text(x + 1, y + 63, PLACE, 17, "soft"),
+               kit.text(x + 1, y + 98, TAGLINE, 15, "accent", 500)]
     for k, (key, val) in enumerate(KV):
         yy = y + 140 + 25 * k
         out.append(f'<clipPath id="kv{k}"><rect x="{x - 2}" y="{yy - 15}" width="0" height="21">'
@@ -163,19 +179,19 @@ def identity(x, y, size=46, width=420):
     return "".join(out)
 
 
-def hero():
+def hero(photo=False):
     w, h = 1200, 396
     body = (kit.window(w, h, "guidogagl.edf · protosleepnet explain", "synthetic EEG · 30 s epochs")
-            + identity(40, 112)
+            + identity(40, 112, photo=photo)
             + f'<line x1="478" x2="478" y1="62" y2="{h - 28}" stroke="{P["line"]}"/>'
             + f'<g transform="translate(506 64)">{run_panel(658, "h")}</g>')
     return kit.svg(w, h, body, TITLE)
 
 
-def hero_mobile():
+def hero_mobile(photo=False):
     w, h = 600, 380 + PANEL_H + 26
     body = (kit.window(w, h, "guidogagl.edf", "synthetic EEG")
-            + identity(30, 100, 40, 540)
+            + identity(30, 100, 40, 540) + (portrait(500, 112, 56) if photo else "")
             + f'<line x1="30" x2="{w - 30}" y1="352" y2="352" stroke="{P["line"]}"/>'
             + f'<g transform="translate(30 380)">{run_panel(540, "m")}</g>')
     return kit.svg(w, h, body, TITLE)
@@ -638,7 +654,6 @@ def site_home(papers):
 </p>
 <div class="xh-bio">
 <div class="xh-bio-text">{{% capture xbio %}}{{% include bio.md %}}{{% endcapture %}}{{{{ xbio | markdownify }}}}</div>
-<img class="xh-photo" src="{{{{ '/assets/img/prof_pic.jpg' | relative_url }}}}" width="150" height="150" alt="Guido Gagliardi">
 </div>
 <h3>Latest news</h3>
 {SITE_NEWS}
@@ -673,6 +688,7 @@ def main():
     for o in ORGS:
         files[f"cards/{o['slug']}.svg"] = card(o["file"], o["title"], o["venue"], o["blurb"], o["image"], logo=True)
     files["site/home.html"] = site_home(papers)
+    files["site/hero.svg"], files["site/hero-mobile.svg"] = hero(photo=True), hero_mobile(photo=True)
     for name, content in files.items():
         (DIST / name).write_text(content, encoding="utf-8")
     (ROOT / "README.md").write_text(readme(papers, news, sync_site.bio()), encoding="utf-8")
@@ -682,6 +698,8 @@ def main():
         shutil.rmtree(img, ignore_errors=True)
         shutil.copytree(DIST, img, ignore=shutil.ignore_patterns("site"))
         shutil.copy(DIST / "site/home.html", site / "_includes/home.html")
+        for f in ("hero.svg", "hero-mobile.svg"):  # the website hero carries the photo
+            shutil.copy(DIST / "site" / f, img / f)
     for name in sorted(files):
         print(f"{os.path.getsize(DIST / name) / 1024:7.1f} KB  {name}")
 
