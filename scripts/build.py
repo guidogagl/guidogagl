@@ -539,6 +539,9 @@ at [guidogagl.github.io](https://guidogagl.github.io) shows the same blocks.</su
 SITE_CSS = """
 .xh img{max-width:100%;height:auto}
 .xh h3{margin-top:2.2rem;font-weight:600}
+.xh-bio{display:flex;align-items:center;gap:2rem}.xh-bio-text{flex:1}.xh-bio-text p{margin:0}
+.xh-photo{width:150px;height:150px;border-radius:50%;object-fit:cover;flex-shrink:0;padding:4px;border:2px solid #c297ff;box-shadow:0 0 0 6px #c297ff1f}
+@media (max-width:600px){.xh-bio{flex-direction:column-reverse;gap:1rem}}
 .xh-pills{text-align:center;margin:.6rem 0 1.2rem}.xh-pills a{display:inline-block;margin:2px}
 .xh-cards{display:flex;flex-wrap:wrap;gap:1.5%;justify-content:center}.xh-cards a{width:49%;margin-bottom:1%}
 .xh-cards a img{width:100%}
@@ -634,7 +637,8 @@ def site_home(papers):
 {pills}
 </p>
 <div class="xh-bio">
-{{% capture xbio %}}{{% include bio.md %}}{{% endcapture %}}{{{{ xbio | markdownify }}}}
+<div class="xh-bio-text">{{% capture xbio %}}{{% include bio.md %}}{{% endcapture %}}{{{{ xbio | markdownify }}}}</div>
+<img class="xh-photo" src="{{{{ '/assets/img/prof_pic.jpg' | relative_url }}}}" width="150" height="150" alt="Guido Gagliardi">
 </div>
 <h3>Latest news</h3>
 {SITE_NEWS}
