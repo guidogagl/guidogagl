@@ -12,6 +12,7 @@ import datetime as dt
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -353,21 +354,75 @@ def activity():
                    f"{longest} days; a cursor scores the weeks and draws them as a hypnogram.")
 
 
+# ---------------------------------------------------------------- news window
+def md_plain(s):
+    s = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", s)
+    return re.sub(r"\*+", "", s).replace(" · ", " · ").strip()
+
+
+def headline(s):
+    m = re.search(r"\*\*(.+?)\*\*", s)
+    return m.group(1) if m else md_plain(s).split(",")[0]
+
+
+def news_svg(items, w=1200, shown=5, per=6.0):
+    """Latest news, one at a time; the sidebar shows where you are. Loops."""
+    items = items[:shown]
+    n = len(items)
+    T = per * n
+    side = 230 if w > 700 else 150
+    rowh = 34
+    h = max(34 + 18 + rowh * n + 18, 230)
+
+    def show(k, off=per - 0.3):
+        s0 = k * per
+        kt = [0, s0 + 0.01, s0 + 0.3, s0 + off, s0 + off + 0.25, T]
+        return (f'<animate attributeName="opacity" values="0;0;1;1;0;0" keyTimes="{";".join(f"{min(t / T, 1):.4f}" for t in kt)}" '
+                f'dur="{T:g}s" repeatCount="indefinite"/>')
+    out = [kit.window(w, h, "~/news", f"latest {n} · all on guidogagl.github.io"),
+           f'<rect x="1" y="35" width="{side}" height="{h - 36}" fill="{P["bar"]}"/>',
+           f'<line x1="{side + 1}" x2="{side + 1}" y1="35" y2="{h - 1}" stroke="{P["line"]}"/>']
+    wrapc = 92 if w > 700 else 50
+    for k, (d, body) in enumerate(items):
+        date = dt.date.fromisoformat(d)
+        y = 52 + rowh * k
+        lab = date.strftime("%d %b %Y") if w > 700 else date.strftime("%b %Y")
+        out.append(f'<circle cx="22" cy="{y + 12}" r="3" fill="{P["line"]}"/>')
+        out.append(kit.text(36, y + 16.5, lab, 12, "dim mono"))
+        out.append(f'<g opacity="0">{show(k)}<rect x="1" y="{y}" width="{side}" height="{rowh - 6}" fill="{P["bg"]}"/>'
+                   f'<rect x="1" y="{y}" width="3" height="{rowh - 6}" fill="{P["accent"]}"/>'
+                   f'<circle cx="22" cy="{y + 12}" r="3.5" fill="{P["accent"]}"/>'
+                   + kit.text(36, y + 16.5, lab, 12, "ink mono", 600) + "</g>")
+        # right pane
+        px = side + 30
+        pane = [kit.text(px, 74, date.strftime("%d %B %Y"), 12, "accent mono"),
+                kit.text(px, 104, headline(body), 21 if w > 700 else 18, "ink", 700)]
+        for j, ln in enumerate(kit.wrap(md_plain(body), wrapc)[:4]):
+            pane.append(kit.text(px, 134 + 21 * j, ln, 14 if w > 700 else 13, "soft"))
+        pane.append(f'<rect x="{px}" y="{h - 22}" width="0" height="2" fill="{P["accent"]}">'
+                    f'<animate attributeName="width" values="0;0;{w - px - 30};{w - px - 30}" '
+                    f'keyTimes="0;{k * per / T:.4f};{(k + 1) * per / T - 0.001:.4f};1" dur="{T:g}s" repeatCount="indefinite"/></rect>')
+        out.append(f'<g opacity="0">{show(k)}{"".join(pane)}</g>')
+    return kit.svg(w, h, "".join(out), "Latest news: " + " | ".join(f"{d}: {md_plain(b)}" for d, b in items))
+
+
 # ---------------------------------------------------------------- cards
 def _img64(p):
-    mime = "image/png" if str(p).endswith(".png") else "image/jpeg"
+    mime = {".png": "image/png", ".svg": "image/svg+xml"}.get(Path(p).suffix, "image/jpeg")
     return f"data:{mime};base64,{base64.b64encode(Path(p).read_bytes()).decode()}"
 
 
 def card(fname, title, venue, blurb, image, logo=False):
     w, h = 600, 224
     tx = 214
-    pad = 28 if logo else 6
-    body = [kit.window(w, h, fname, bar=30),
-            '<clipPath id="c"><rect x="16" y="46" width="182" height="162" rx="8"/></clipPath>',
-            '<rect x="16" y="46" width="182" height="162" rx="8" fill="#ffffff"/>',
-            f'<image x="{16 + pad}" y="{46 + pad}" width="{182 - 2 * pad}" height="{162 - 2 * pad}" '
-            f'preserveAspectRatio="xMidYMid meet" href="{_img64(image)}" clip-path="url(#c)"/>']
+    body = [kit.window(w, h, fname, bar=30)]
+    if logo:  # transparent logos sit straight on the window
+        body.append(f'<image x="34" y="56" width="146" height="146" preserveAspectRatio="xMidYMid meet" href="{_img64(image)}"/>')
+    else:     # paper figures have a white background: give them a white tile
+        body += ['<clipPath id="c"><rect x="16" y="46" width="182" height="162" rx="8"/></clipPath>',
+                 '<rect x="16" y="46" width="182" height="162" rx="8" fill="#ffffff"/>',
+                 f'<image x="22" y="52" width="170" height="150" preserveAspectRatio="xMidYMid meet" '
+                 f'href="{_img64(image)}" clip-path="url(#c)"/>']
     y = 70
     for ln in kit.wrap(title, 40)[:3]:
         body.append(kit.text(tx, y, ln, 15.5, "ink", 650))
@@ -382,16 +437,15 @@ def card(fname, title, venue, blurb, image, logo=False):
     return kit.svg(w, h, "".join(body), f"{title}. {venue}. {blurb}")
 
 
-SITE_IMG = sync_site.SITE / "assets/img"
 ORGS = [
     dict(slug="xmai", file="lab/xmai", title="XMAI Lab · eXplainable Medical AI", venue="Pisa · Linz · Leuven",
          blurb="Explainable AI for biosignals and clinical medicine, shared between MLPI (Pisa), "
                "KFI MAI (JKU Linz) and ESAT-STADIUS (KU Leuven).",
-         image=SITE_IMG / "logos/xmai.png", url="https://github.com/xmai-lab"),
+         image=ROOT / "assets/xmai-mark-dark.svg", url="https://github.com/xmai-lab"),
     dict(slug="physioex", file="lib/physioex", title="PhysioEx", venue="PyPI · Physiol. Meas. 2025",
          blurb="The library my papers are built on: 12 clinical cohorts behind one interface, "
                "staging models, pretrained encoders and explainability methods.",
-         image=SITE_IMG / "logos/physioex.png", url="https://github.com/guidogagl/physioex"),
+         image=ROOT / "assets/physioex-logo.png", url="https://github.com/guidogagl/physioex"),
 ]
 PAPER_FILE = {"gagliardi2026prototype": "papers/protosleepnet", "kontras2026neuroatlas": "papers/neuroatlas",
               "gagliardi2026spectral": "papers/spectral-gradients"}
@@ -402,19 +456,30 @@ def short(p):
     return p["title"].split(":")[0] if ":" in p["title"] else "ProtoSleepNet"
 
 
-def readme(papers, news):
+def _blocks(papers, base, link):
+    """The shared blocks, as (heading, html). `base` prefixes image paths, `link` wraps one image."""
+    pills = "\n".join(link(u, base + "links/" + k + ".svg", lab, 'height="34"') for k, lab, u, _ in LINKS)
+    orgs = "\n".join(link(o["url"], base + "cards/" + o["slug"] + ".svg", o["title"] + ": " + o["blurb"], 'width="49%"')
+                     for o in ORGS)
+    pap = "\n".join(link(p["url"], base + "cards/" + p["key"] + ".svg", p["title"] + ", " + p["venue"], 'width="49%"')
+                    for p in papers)
+    commits = link("https://github.com/" + USER, base + "activity.svg",
+                   "GitHub activity of the last year, scored like a night", 'width="100%"')
+    return pills, orgs, pap, commits
+
+
+def _plinks(papers):
+    return " · ".join("**" + short(p) + "** [paper](" + p["url"] + ")"
+                      + (" [code](" + p["code"] + ")" if p["code"] else "") for p in papers)
+
+
+def readme(papers, news, bio):
     raw = lambda f: f"{RAW}/{f}"  # noqa: E731
 
-    def a(href, src, alt, extra):
-        return f'  <a href="{href}"><img src="{RAW}/{src}" {extra} alt="{alt}" /></a>'
-    icons = "\n".join(a(u, "links/" + k + ".svg", lab, 'height="34"') for k, lab, u, _ in LINKS)
-    orgs = "\n".join(a(o["url"], "cards/" + o["slug"] + ".svg", o["title"] + ": " + o["blurb"], 'width="49%"')
-                     for o in ORGS)
-    pap = "\n".join(a(p["url"], "cards/" + p["key"] + ".svg", p["title"] + ", " + p["venue"], 'width="49%"')
-                    for p in papers)
-    plinks = " · ".join("**" + short(p) + "** [paper](" + p["url"] + ")" + (" [code](" + p["code"] + ")" if p["code"] else "")
-                        for p in papers)
-    nl = "\n".join(f"- **{dt.date.fromisoformat(d).strftime('%b %Y')}** · {b}" for d, b in news)
+    def link(href, src, alt, extra):
+        return f'  <a href="{href}"><img src="{src}" {extra} alt="{escape(alt, {chr(34): "&quot;"})}" /></a>'
+    pills, orgs, pap, commits = _blocks(papers, RAW + "/", link)
+    archive = "\n".join(f"- **{dt.date.fromisoformat(d).strftime('%d %b %Y')}** · {b}" for d, b in news)
     return f"""<p align="center">
   <picture>
     <source media="(max-width: 600px)" srcset="{raw('hero-mobile.svg')}" />
@@ -423,13 +488,38 @@ def readme(papers, news):
 </p>
 
 <p align="center">
-{icons}
+{pills}
 </p>
+
+{bio}
+
+### Latest news
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 600px)" srcset="{raw('news-mobile.svg')}" />
+    <img src="{raw('news.svg')}" width="100%" alt="Latest news" />
+  </picture>
+</p>
+
+<details>
+<summary>All news, newest first</summary>
+
+<!-- NEWS:START -->
+{archive}
+<!-- NEWS:END -->
+</details>
 
 ### Building
 
 <p align="center">
 {orgs}
+</p>
+
+### Commits
+
+<p align="center">
+{commits}
 </p>
 
 ### Selected papers
@@ -438,32 +528,139 @@ def readme(papers, news):
 {pap}
 </p>
 
-<p align="center"><sub>{plinks}</sub></p>
-
-### Commits
-
-<p align="center">
-  <img src="{raw('activity.svg')}" width="100%" alt="GitHub activity of the last year, scored like a night" />
-</p>
-
-### Latest news
-
-<!-- NEWS:START -->
-{nl}
-<!-- NEWS:END -->
+<p align="center"><sub>{_plinks(papers)}</sub></p>
 
 <sub>The EEG in the banner is synthetic: stage-shaped signals drawn by a script, not a recording.
-Everything here is drawn by [scripts/build.py](scripts/build.py) and refreshed daily.</sub>
+Everything here is drawn by [scripts/build.py](scripts/build.py) and refreshed daily; the website home
+at [guidogagl.github.io](https://guidogagl.github.io) shows the same blocks.</sub>
+"""
+
+
+SITE_CSS = """
+.xh img{max-width:100%;height:auto}
+.xh h3{margin-top:2.2rem;font-weight:600}
+.xh-pills{text-align:center;margin:.6rem 0 1.2rem}.xh-pills a{display:inline-block;margin:2px}
+.xh-cards{display:flex;flex-wrap:wrap;gap:1.5%;justify-content:center}.xh-cards a{width:49%;margin-bottom:1%}
+.xh-cards a img{width:100%}
+.xnews{background:#0d1117;border:1px solid #262c36;border-radius:12px;overflow:hidden;color:#e6edf3;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.xnews .xbar{display:flex;align-items:center;gap:8px;height:34px;padding:0 14px;background:#161b22;border-bottom:1px solid #262c36}
+.xnews .xdot{width:10px;height:10px;border-radius:50%;border:1.5px solid}
+.xnews .xtitle{margin-left:12px;color:#8b949e;font-size:12.5px;flex:1}
+.xnews .xnav button{background:none;border:1px solid #262c36;border-radius:6px;color:#8b949e;font:inherit;font-size:12px;
+  padding:2px 10px;margin-left:6px;cursor:pointer}.xnews .xnav button:hover:not(:disabled){color:#e6edf3;border-color:#c297ff}
+.xnews .xnav button:disabled{opacity:.35;cursor:default}
+.xnews .xbody{display:flex;min-height:210px}
+.xnews .xside{width:190px;flex-shrink:0;background:#161b22;border-right:1px solid #262c36;max-height:250px;overflow-y:auto;padding:10px 0}
+.xnews .xdate{display:flex;align-items:center;gap:10px;width:100%;background:none;border:0;border-left:3px solid transparent;
+  color:#5c6672;font:inherit;font-size:12px;padding:7px 14px;text-align:left;cursor:pointer}
+.xnews .xdate::before{content:"";width:6px;height:6px;border-radius:50%;background:#262c36;flex-shrink:0}
+.xnews .xdate:hover{color:#8b949e}
+.xnews .xdate.on{background:#0d1117;border-left-color:#c297ff;color:#e6edf3;font-weight:600}
+.xnews .xdate.on::before{background:#c297ff}
+.xnews .xpane{flex:1;padding:22px 28px;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif}
+.xnews .xitem{display:none}.xnews .xitem.on{display:block;animation:xin .35s ease}
+.xnews .xwhen{color:#c297ff;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px;margin-bottom:8px}
+.xnews .xtext,.xnews .xtext p{color:#c9d1d9 !important;font-size:15px;line-height:1.65;margin:0}
+.xnews .xtext strong,.xnews .xtext em{color:#fff !important}
+.xnews .xtext a{color:#c297ff !important;text-decoration:none;border-bottom:1px solid #c297ff66}
+@keyframes xin{from{opacity:0;transform:translateY(4px)}to{opacity:1}}
+@media (max-width:600px){.xnews .xbody{flex-direction:column}.xnews .xside{width:auto;max-height:none;display:flex;overflow-x:auto;
+  border-right:0;border-bottom:1px solid #262c36;padding:0}.xnews .xdate{width:auto;white-space:nowrap;border-left:0;
+  border-bottom:3px solid transparent}.xnews .xdate.on{border-bottom-color:#c297ff}.xh-cards a{width:100%}}
+"""
+
+SITE_NEWS = """
+<div class="xnews" id="xnews">
+  <div class="xbar">
+    <span class="xdot" style="border-color:#e05d8c"></span><span class="xdot" style="border-color:#f2a541"></span><span class="xdot" style="border-color:#5b8ec9"></span>
+    <span class="xtitle">~/news</span>
+    <span class="xnav"><button type="button" data-step="1" aria-label="Older news">&lsaquo; older</button><button type="button" data-step="-1" aria-label="Newer news">newer &rsaquo;</button></span>
+  </div>
+  <div class="xbody">
+    {% assign xnews = site.news | sort: "date" | reverse %}
+    <nav class="xside" aria-label="News by date">
+      {% for item in xnews %}<button type="button" class="xdate" data-i="{{ forloop.index0 }}">{{ item.date | date: "%d %b %Y" }}</button>{% endfor %}
+    </nav>
+    <div class="xpane">
+      {% for item in xnews %}<article class="xitem" data-i="{{ forloop.index0 }}">
+        <div class="xwhen">{{ item.date | date: "%d %B %Y" }}</div>
+        <div class="xtext">{{ item.content }}</div>
+      </article>{% endfor %}
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var box = document.getElementById("xnews");
+  var dates = box.querySelectorAll(".xdate"), items = box.querySelectorAll(".xitem");
+  var nav = box.querySelectorAll(".xnav button"), cur = 0;
+  function show(i) {
+    cur = Math.max(0, Math.min(items.length - 1, i));
+    for (var k = 0; k < items.length; k++) {
+      items[k].classList.toggle("on", k === cur);
+      dates[k].classList.toggle("on", k === cur);
+    }
+    dates[cur].scrollIntoView({ block: "nearest", inline: "nearest" });
+    nav[0].disabled = cur === items.length - 1;
+    nav[1].disabled = cur === 0;
+  }
+  dates.forEach(function (b) { b.addEventListener("click", function () { show(+b.dataset.i); }); });
+  nav.forEach(function (b) { b.addEventListener("click", function () { show(cur + +b.dataset.step); }); });
+  show(0);
+})();
+</script>
+"""
+
+
+def site_home(papers):
+    """The website home: the README blocks, with an interactive news window. Goes to _includes/home.html."""
+    base = "{{ '/assets/img/sleep/' | relative_url }}"
+
+    def link(href, src, alt, extra):
+        extra = "" if "width" in extra else extra  # the CSS sizes cards
+        return f'<a href="{href}"><img src="{src}" {extra} alt="{escape(alt, {chr(34): "&quot;"})}" loading="lazy"></a>'
+    pills, orgs, pap, commits = _blocks(papers, base, link)
+    plinks = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", _plinks(papers))
+    plinks = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', plinks)
+    return f"""<!-- Generated by github.com/{USER}/{USER} scripts/build.py: edit there, not here. -->
+<style>{SITE_CSS}</style>
+<div class="xh">
+<picture>
+  <source media="(max-width: 600px)" srcset="{base}hero-mobile.svg">
+  <img src="{base}hero.svg" width="1200" height="396" alt="{escape(TITLE)}">
+</picture>
+<p class="xh-pills">
+{pills}
+</p>
+<div class="xh-bio">
+{{% capture xbio %}}{{% include bio.md %}}{{% endcapture %}}{{{{ xbio | markdownify }}}}
+</div>
+<h3>Latest news</h3>
+{SITE_NEWS}
+<h3>Building</h3>
+<div class="xh-cards">
+{orgs}
+</div>
+<h3>Commits</h3>
+{commits.replace('<img ', '<img width="1200" height="318" ')}
+<h3>Selected papers</h3>
+<div class="xh-cards">
+{pap}
+</div>
+<p class="text-center"><small>{plinks}</small></p>
+</div>
 """
 
 
 def main():
     if DIST.exists():
         shutil.rmtree(DIST)
-    (DIST / "links").mkdir(parents=True)
-    (DIST / "cards").mkdir()
+    for d in ("links", "cards", "site"):
+        (DIST / d).mkdir(parents=True)
+    news = sync_site.news()
     files = {"hero.svg": hero(), "hero-mobile.svg": hero_mobile(), "activity.svg": activity(),
-             "site-strip.svg": site_explain()}
+             "news.svg": news_svg(news), "news-mobile.svg": news_svg(news, w=600)}
     for k, lab, _, st in LINKS:
         files[f"links/{k}.svg"] = pill(k, lab, st)
     papers = sync_site.papers()
@@ -471,14 +668,16 @@ def main():
         files[f"cards/{p['key']}.svg"] = card(PAPER_FILE[p["key"]], p["title"], p["venue"], p["blurb"], p["preview"])
     for o in ORGS:
         files[f"cards/{o['slug']}.svg"] = card(o["file"], o["title"], o["venue"], o["blurb"], o["image"], logo=True)
+    files["site/home.html"] = site_home(papers)
     for name, content in files.items():
         (DIST / name).write_text(content, encoding="utf-8")
-    (ROOT / "README.md").write_text(readme(papers, sync_site.news()), encoding="utf-8")
-    if "--site-out" in sys.argv:
-        out = Path(sys.argv[sys.argv.index("--site-out") + 1])
-        out.mkdir(parents=True, exist_ok=True)
-        for f in ("site-strip.svg", "activity.svg"):
-            shutil.copy(DIST / f, out / f)
+    (ROOT / "README.md").write_text(readme(papers, news, sync_site.bio()), encoding="utf-8")
+    if "--site-out" in sys.argv:  # path of the website repo: copy what its home needs
+        site = Path(sys.argv[sys.argv.index("--site-out") + 1])
+        img = site / "assets/img/sleep"
+        shutil.rmtree(img, ignore_errors=True)
+        shutil.copytree(DIST, img, ignore=shutil.ignore_patterns("site"))
+        shutil.copy(DIST / "site/home.html", site / "_includes/home.html")
     for name in sorted(files):
         print(f"{os.path.getsize(DIST / name) / 1024:7.1f} KB  {name}")
 

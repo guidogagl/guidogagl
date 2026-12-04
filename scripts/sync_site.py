@@ -56,7 +56,11 @@ def papers():
     return sorted(out, key=lambda p: order.index(p["key"]))
 
 
-def news(n=3):
+def bio():
+    return " ".join((SITE / "_includes/bio.md").read_text(encoding="utf-8").split())
+
+
+def news(n=None):
     items = []
     for p in (SITE / "_news").glob("*.md"):
         raw = p.read_text(encoding="utf-8")
@@ -65,7 +69,7 @@ def news(n=3):
         body = " ".join(body.split())
         body = re.sub(r"\]\(/", f"]({SITE_URL}/", body)  # site-relative links become absolute
         items.append((date, body))
-    return sorted(items, reverse=True)[:n]
+    return sorted(items, reverse=True)[:n] if n else sorted(items, reverse=True)
 
 
 if __name__ == "__main__":
