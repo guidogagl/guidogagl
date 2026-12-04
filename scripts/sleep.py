@@ -1,70 +1,52 @@
-"""Synthetic, physiology-shaped sleep data. Deterministic for a given seed. Not real recordings."""
+"""Synthetic, physiology-shaped 30 s EEG epochs with the evidence an explainer would point at.
+
+Deterministic for a given seed. These are drawn, not recorded.
+"""
 
 import math
 import random
 
-DEPTH = {"W": 0, "R": 1, "N1": 2, "N2": 3, "N3": 4}  # hypnogram row, top to bottom
+SECONDS = 30.0
 
 
-def hypnogram(seed=7, hours=8.0):
-    """Segments (stage, minutes) for one night: ~90 min cycles, N3 early, REM growing."""
-    rng = random.Random(seed)
-    segs = [("W", 12), ("N1", 6)]
-    n_cycles = 5
-    for c in range(n_cycles):
-        frac = c / (n_cycles - 1)
-        n3 = max(0.0, 32 * (1 - frac) ** 1.6 + rng.uniform(-3, 3))
-        rem = 8 + 22 * frac + rng.uniform(-3, 3)
-        segs += [("N2", 14 + rng.uniform(-4, 6))]
-        if n3 > 4:
-            segs += [("N3", n3), ("N2", 6 + rng.uniform(0, 6))]
-        if c > 0 and rng.random() < 0.5:
-            segs += [("W", rng.uniform(1, 3)), ("N1", rng.uniform(2, 4))]
-        segs += [("N2", 8 + rng.uniform(0, 8)), ("R", rem)]
-        if c < n_cycles - 1:
-            segs += [("N1", rng.uniform(2, 5))]
-    total = sum(m for _, m in segs)
-    scale = hours * 60 / (total + 8)
-    segs = [(s, m * scale) for s, m in segs] + [("W", 8 * scale)]
-    return segs
-
-
-def _burst(t, t0, dur):
-    """Waxing-waning envelope (spindle shape) centred at t0."""
-    if abs(t - t0) > dur / 2:
+def _env(t, t0, t1):
+    """Smooth waxing-waning envelope on [t0, t1]."""
+    if t < t0 or t > t1:
         return 0.0
-    return math.cos(math.pi * (t - t0) / dur) ** 2
+    return math.sin(math.pi * (t - t0) / (t1 - t0)) ** 2
 
 
-def eeg(stage, n=600, seconds=6.0, seed=0):
-    """n samples of a synthetic EEG excerpt for a stage, amplitude roughly in [-1, 1]."""
+def epoch(stage, n=1500, seed=3):
+    """Return (samples in about [-1, 1], events [(t0, t1, label)]) for one 30 s epoch."""
     rng = random.Random(f"{stage}-{seed}")
-    # 1/f-like background: a few slow random sines.
-    bg = [(rng.uniform(0.5, 30), rng.uniform(0, 2 * math.pi), rng.uniform(0.02, 0.06) / (1 + i))
-          for i in range(14)]
-    spindle_t = rng.uniform(1.0, seconds - 1.0)
-    kc_t = rng.uniform(0.8, seconds - 1.5)
+    bg = [(rng.uniform(1, 16), rng.uniform(0, 2 * math.pi), rng.uniform(0.015, 0.04)) for _ in range(16)]
+    events = {
+        "W": [(3.0, 12.5, "alpha rhythm"), (17.0, 27.0, "alpha rhythm")],
+        "N2": [(8.4, 10.0, "sleep spindle"), (18.6, 20.2, "K-complex"), (24.5, 25.8, "sleep spindle")],
+        "N3": [(2.0, 13.0, "slow waves > 75 µV"), (16.0, 28.5, "slow waves > 75 µV")],
+        "R": [(5.0, 9.0, "sawtooth waves"), (19.0, 23.5, "sawtooth waves")],
+    }[stage]
     out = []
     for i in range(n):
-        t = seconds * i / (n - 1)
-        v = sum(a * math.sin(2 * math.pi * f * t + p) for f, p, a in bg)
-        v += rng.gauss(0, 0.03)
-        if stage == "W":  # alpha, 10 Hz, modulated
-            v += 0.32 * (0.6 + 0.4 * math.sin(2 * math.pi * 0.4 * t)) * math.sin(2 * math.pi * 10 * t)
-        elif stage == "N1":  # low-amplitude theta
-            v += 0.22 * math.sin(2 * math.pi * 6 * t) + 0.1 * math.sin(2 * math.pi * 4.5 * t + 1)
-        elif stage == "N2":  # theta + one spindle + one K-complex
-            v += 0.16 * math.sin(2 * math.pi * 5.5 * t)
-            v += 0.42 * _burst(t, spindle_t, 1.0) * math.sin(2 * math.pi * 13 * t)
-            d = t - kc_t
-            v += -1.0 * math.exp(-((d - 0.15) / 0.12) ** 2) + 0.75 * math.exp(-((d - 0.5) / 0.2) ** 2)
-        elif stage == "N3":  # high-amplitude delta
-            v += 0.75 * math.sin(2 * math.pi * 0.9 * t + 0.3) + 0.3 * math.sin(2 * math.pi * 1.7 * t)
-        elif stage == "R":  # sawtooth waves, mixed frequency
+        t = SECONDS * i / (n - 1)
+        v = sum(a * math.sin(2 * math.pi * f * t + p) for f, p, a in bg) + rng.gauss(0, 0.02)
+        if stage == "W":
+            amp = max(_env(t, 3.0, 12.5), _env(t, 17.0, 27.0))
+            v += (0.08 + 0.26 * amp) * math.sin(2 * math.pi * 10 * t)
+            v += 0.05 * math.sin(2 * math.pi * 21 * t)  # beta
+        elif stage == "N2":
+            v += 0.13 * math.sin(2 * math.pi * 5.5 * t) + 0.06 * math.sin(2 * math.pi * 3.2 * t + 1)
+            v += 0.32 * (_env(t, 8.4, 10.0) + _env(t, 24.5, 25.8)) * math.sin(2 * math.pi * 13 * t)
+            d = t - 18.6
+            v += -0.95 * math.exp(-((d - 0.45) / 0.25) ** 2) + 0.7 * math.exp(-((d - 1.05) / 0.32) ** 2)
+        elif stage == "N3":
+            amp = 0.35 + 0.4 * max(_env(t, 1.0, 14.0), _env(t, 15.0, 29.5))
+            v += amp * math.sin(2 * math.pi * 0.85 * t + 0.4) + 0.18 * math.sin(2 * math.pi * 1.6 * t)
+        elif stage == "R":
+            v += 0.1 * math.sin(2 * math.pi * 6.5 * t) + 0.06 * math.sin(2 * math.pi * 4 * t + 2)
+            amp = max(_env(t, 5.0, 9.0), _env(t, 19.0, 23.5))
             ph = (3.0 * t) % 1.0
-            saw = (ph / 0.8) if ph < 0.8 else (1 - (ph - 0.8) / 0.2)
-            v += 0.28 * (2 * saw - 1) * (0.5 + 0.5 * math.sin(2 * math.pi * 0.5 * t))
-            v += 0.1 * math.sin(2 * math.pi * 7 * t)
-        out.append(v)
-    # One fixed scale for all stages, so N3 stays visibly larger than wake.
-    return [max(-1.0, min(1.0, x / 1.25)) for x in out]
+            saw = ph / 0.75 if ph < 0.75 else 1 - (ph - 0.75) / 0.25
+            v += 0.3 * amp * (2 * saw - 1)
+        out.append(max(-1.0, min(1.0, v)))
+    return out, events
